@@ -1,0 +1,1089 @@
+--[[ ============================================================
+     Script By Isaias - navidad
+     SHOOT MURDER + ESP de roles por color
+     ============================================================ ]]
+
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local TweenService = game:GetService("TweenService")
+
+local LP = Players.LocalPlayer
+
+local shootMode = false
+local espOn = false
+local busyShoot = false
+local lastShot = 0
+local shootButton
+
+local CYAN = Color3.fromRGB(0, 224, 255)
+local VIOLET = Color3.fromRGB(150, 96, 255)
+local GREEN = Color3.fromRGB(34, 120, 96)
+local ROW_BG = Color3.fromRGB(18, 21, 29)
+local OFF_BG = Color3.fromRGB(32, 36, 46)
+local SNOW = Color3.fromRGB(210, 242, 255)
+
+local function hiddenParent(inst)
+	local ok, hui = pcall(function()
+		return gethui and gethui()
+	end)
+	if ok and typeof(hui) == "Instance" then
+		inst.Parent = hui
+		return
+	end
+	local ok2 = pcall(function()
+		inst.Parent = CoreGui
+	end)
+	if not ok2 then
+		inst.Parent = LP:WaitForChild("PlayerGui")
+	end
+end
+
+local function attach(gui)
+	local okp, prot = pcall(function()
+		return (syn and syn.protect_gui) or protect_gui
+	end)
+	if okp and type(prot) == "function" then
+		pcall(prot, gui)
+	end
+	gui.ResetOnSpawn = false
+	hiddenParent(gui)
+end
+
+local function round(obj, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r)
+	c.Parent = obj
+end
+
+---------------------------------------------------------------
+-- Roles
+---------------------------------------------------------------
+local sheriffId = nil
+local sheriffDead = false
+
+local function readRole(pl)
+	local function read(v)
+		local s = string.lower(tostring(v))
+		if s:find("murder") then
+			return "Murderer"
+		end
+		if s:find("sheriff") then
+			return "Sheriff"
+		end
+		if s:find("hero") then
+			return "Hero"
+		end
+		if s:find("innoc") then
+			return "Innocent"
+		end
+		if s:find("dead") or s:find("spect") then
+			return "Dead"
+		end
+		return nil
+	end
+	for _, k in ipairs({ "Role", "role", "RoleName" }) do
+		local a = pl:GetAttribute(k)
+		if a then
+			local r = read(a)
+			if r then
+				return r
+			end
+		end
+	end
+	local ch = pl.Character
+	if ch then
+		for _, v in ipairs(ch:GetChildren()) do
+			if v:IsA("StringValue") and string.lower(v.Name):find("role") then
+				local r = read(v.Value)
+				if r then
+					return r
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function toolsOf(pl)
+	local knife, gun = false, false
+	local ch = pl.Character
+	if ch then
+		for _, t in ipairs(ch:GetChildren()) do
+			if t:IsA("Tool") then
+				local n = string.lower(t.Name)
+				if n:find("knife") then
+					knife = true
+				end
+				if n:find("gun") or n:find("pistol")
+					or n:find("revolver") then
+					gun = true
+				end
+			end
+		end
+	end
+	return knife, gun
+end
+
+local function roleOf(pl)
+	local r = readRole(pl)
+
+	if r == "Sheriff" then
+		sheriffId = pl.UserId
+		sheriffDead = false
+		return "Sheriff"
+	end
+
+	if r == "Murderer" or r == "Hero" or r == "Innocent" then
+		if pl.UserId == sheriffId then
+			sheriffDead = false
+		end
+		return r
+	end
+
+	if r == "Dead" and pl.UserId == sheriffId then
+		sheriffDead = true
+	end
+
+	local knife, gun = toolsOf(pl)
+	if knife then
+		return "Murderer"
+	end
+	if gun then
+		if pl.UserId == sheriffId and not sheriffDead then
+			return "Sheriff"
+		end
+		if sheriffDead then
+			return "Hero"
+		end
+		return "Sheriff"
+	end
+
+	if r == "Dead" then
+		return "Dead"
+	end
+	return "Innocent"
+end
+
+local COLORS = {
+	Murderer = Color3.fromRGB(255, 60, 60),
+	Sheriff = Color3.fromRGB(70, 150, 255),
+	Innocent = Color3.fromRGB(60, 220, 110),
+	Hero = Color3.fromRGB(255, 215, 60),
+}
+
+local tags = {}
+
+local function clearTag(pl)
+	local t = tags[pl]
+	if not t then
+		return
+	end
+	tags[pl] = nil
+	if t.hl then
+		t.hl:Destroy()
+	end
+end
+
+local function clearAll()
+	local keys = {}
+	for pl in pairs(tags) do
+		table.insert(keys, pl)
+	end
+	for _, pl in ipairs(keys) do
+		clearTag(pl)
+	end
+end
+
+local function applyTag(pl, role)
+	local ch = pl.Character
+	if not ch then
+		return
+	end
+	local color = COLORS[role] or COLORS.Innocent
+	local t = tags[pl]
+
+	if t and (t.ch ~= ch or not t.hl.Parent) then
+		clearTag(pl)
+		t = nil
+	end
+
+	if not t then
+		local hl = Instance.new("Highlight")
+		hl.Name = "CFEsp"
+		hl.Adornee = ch
+		hl.FillTransparency = 0.7
+		hl.OutlineTransparency = 0
+		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		hl.Parent = ch
+		t = { hl = hl, ch = ch }
+		tags[pl] = t
+	end
+
+	t.hl.FillColor = color
+	t.hl.OutlineColor = color
+end
+
+local function tagPlayer(pl)
+	if not espOn or pl == LP then
+		return
+	end
+	local ch = pl.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then
+		return
+	end
+	local role = roleOf(pl)
+	if role == "Dead" then
+		clearTag(pl)
+		return
+	end
+	applyTag(pl, role or "Innocent")
+end
+
+task.spawn(function()
+	while true do
+		task.wait(0.4)
+		pcall(function()
+			if not espOn then
+				clearAll()
+				return
+			end
+			for _, pl in ipairs(Players:GetPlayers()) do
+				tagPlayer(pl)
+			end
+		end)
+	end
+end)
+
+local function hookChar(pl)
+	clearTag(pl)
+	task.wait(0.7)
+	tagPlayer(pl)
+end
+
+local function watchPlayer(pl)
+	pl.CharacterAdded:Connect(function()
+		task.spawn(hookChar, pl)
+	end)
+end
+
+for _, pl in ipairs(Players:GetPlayers()) do
+	watchPlayer(pl)
+end
+
+Players.PlayerAdded:Connect(watchPlayer)
+
+Players.PlayerRemoving:Connect(function(pl)
+	clearTag(pl)
+	if pl.UserId == sheriffId then
+		sheriffId = nil
+		sheriffDead = false
+	end
+end)
+
+LP.CharacterAdded:Connect(function()
+	sheriffId = nil
+	sheriffDead = false
+	clearAll()
+end)
+
+---------------------------------------------------------------
+-- Shoot
+---------------------------------------------------------------
+local function getRoot()
+	local char = LP.Character
+	return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function findMurderer()
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= LP and pl.Character and roleOf(pl) == "Murderer" then
+			return pl
+		end
+	end
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= LP and pl.Character then
+			local knife = toolsOf(pl)
+			local h = pl.Character:FindFirstChildOfClass("Humanoid")
+			if knife and h and h.Health > 0 then
+				return pl
+			end
+		end
+	end
+	return nil
+end
+
+local GUNS = { "gun", "pistol", "revolver", "emberbow", "bow" }
+local function isGun(name)
+	name = string.lower(name)
+	for _, w in ipairs(GUNS) do
+		if name:find(w, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function myGun()
+	local char = LP.Character
+	if char then
+		for _, t in ipairs(char:GetChildren()) do
+			if t:IsA("Tool") and isGun(t.Name) then
+				return t
+			end
+		end
+	end
+	local bp = LP:FindFirstChild("Backpack")
+	if bp then
+		for _, t in ipairs(bp:GetChildren()) do
+			if t:IsA("Tool") and isGun(t.Name) then
+				return t
+			end
+		end
+	end
+	return nil
+end
+
+local function flash(txt)
+	if not shootButton then
+		return
+	end
+	local old = shootButton.Text
+	shootButton.Text = txt
+	task.delay(0.7, function()
+		if shootButton then
+			shootButton.Text = old
+		end
+	end)
+end
+
+local function shoot()
+	if busyShoot or os.clock() - lastShot < 0.12 then
+		return
+	end
+	busyShoot = true
+	lastShot = os.clock()
+
+	pcall(function()
+		local murderer = findMurderer()
+		if not murderer then
+			flash("SIN MURDER")
+			return
+		end
+
+		local gun = myGun()
+		if not gun then
+			flash("SIN PISTOLA")
+			return
+		end
+
+		local char = LP.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = getRoot()
+		local tChar = murderer.Character
+		local tPart = tChar and (tChar:FindFirstChild("HumanoidRootPart")
+			or tChar:FindFirstChild("Head"))
+		if not hum or not root or not tPart then
+			flash("SIN CUERPO")
+			return
+		end
+
+		if gun.Parent ~= char then
+			pcall(function()
+				hum:EquipTool(gun)
+			end)
+		end
+
+		local waited = 0
+		while gun.Parent ~= char and waited < 1.5 do
+			task.wait(0.05)
+			waited = waited + 0.05
+		end
+		if gun.Parent ~= char then
+			flash("NO EQUIPA")
+			return
+		end
+
+		local attachPart
+		waited = 0
+		while not attachPart and waited < 1 do
+			attachPart = root:FindFirstChild("GunRaycastAttachment")
+			task.wait(0.02)
+			waited = waited + 0.02
+		end
+		if not attachPart then
+			flash("SIN ANCLA")
+			return
+		end
+
+		local remote = gun:FindFirstChild("Shoot")
+		if not remote then
+			flash("SIN REMOTO")
+			return
+		end
+
+		task.wait(0.08)
+		for _ = 1, 3 do
+			if not tPart.Parent then
+				break
+			end
+			local aimAt = tPart.Position + Vector3.new(0, 0.5, 0)
+				+ tPart.AssemblyLinearVelocity * 0.12
+			if remote:IsA("RemoteFunction") then
+				pcall(function()
+					remote:InvokeServer(1, aimAt, "AH2")
+				end)
+			else
+				pcall(function()
+					remote:FireServer(attachPart.WorldCFrame, CFrame.new(aimAt))
+				end)
+			end
+			task.wait(0.14)
+		end
+	end)
+
+	busyShoot = false
+end
+
+---------------------------------------------------------------
+-- Panel
+---------------------------------------------------------------
+local gui = Instance.new("ScreenGui")
+gui.Name = "HUD"
+attach(gui)
+
+local main = Instance.new("Frame")
+main.Size = UDim2.fromOffset(200, 176)
+main.Position = UDim2.fromOffset(10, 60)
+main.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+main.BorderSizePixel = 0
+main.ClipsDescendants = true
+main.Parent = gui
+round(main, 14)
+
+local bgGrad = Instance.new("UIGradient")
+bgGrad.Rotation = 90
+bgGrad.Color = ColorSequence.new(
+	Color3.fromRGB(20, 25, 36),
+	Color3.fromRGB(10, 12, 18)
+)
+bgGrad.Parent = main
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = CYAN
+stroke.Thickness = 1.2
+stroke.Transparency = 0.5
+stroke.Parent = main
+
+local innerStroke = Instance.new("UIStroke")
+innerStroke.Color = VIOLET
+innerStroke.Thickness = 1
+innerStroke.Transparency = 0.82
+innerStroke.Parent = main
+
+local function accent(pos, w, h)
+	local f = Instance.new("Frame")
+	f.Size = UDim2.fromOffset(w, h)
+	f.Position = pos
+	f.BackgroundColor3 = CYAN
+	f.BackgroundTransparency = 0.4
+	f.BorderSizePixel = 0
+	f.Parent = main
+	round(f, 99)
+	return f
+end
+
+accent(UDim2.fromOffset(7, 7), 11, 1.5)
+accent(UDim2.fromOffset(7, 7), 1.5, 11)
+accent(UDim2.new(1, -18, 0, 7), 11, 1.5)
+accent(UDim2.new(1, -8.5, 0, 7), 1.5, 11)
+accent(UDim2.new(0, 7, 1, -8.5), 11, 1.5)
+accent(UDim2.new(0, 7, 1, -18), 1.5, 11)
+accent(UDim2.new(1, -18, 1, -8.5), 11, 1.5)
+accent(UDim2.new(1, -8.5, 1, -18), 1.5, 11)
+
+---------------------------------------------------------------
+-- Nieve
+---------------------------------------------------------------
+local snow = Instance.new("Frame")
+snow.Size = UDim2.new(1, 0, 1, 0)
+snow.BackgroundTransparency = 1
+snow.ZIndex = 10
+snow.Parent = main
+
+local function makeFlake()
+	local f = Instance.new("Frame")
+	local size = math.random(2, 4)
+	f.Size = UDim2.fromOffset(size, size)
+	f.BackgroundColor3 = math.random(1, 3) == 1
+		and SNOW or Color3.fromRGB(255, 255, 255)
+	f.BackgroundTransparency = 0.3
+	f.BorderSizePixel = 0
+	f.ZIndex = 10
+	f.Parent = snow
+	round(f, 99)
+
+	task.spawn(function()
+		while f.Parent do
+			local w = math.max(main.AbsoluteSize.X - 10, 40)
+			local h = main.AbsoluteSize.Y
+			local x = math.random(2, w)
+			f.Position = UDim2.fromOffset(x, -6)
+			f.Rotation = math.random(0, 180)
+			f.BackgroundTransparency = 0.3
+			local dur = math.random(50, 110) / 10
+			local tw = TweenService:Create(
+				f,
+				TweenInfo.new(dur, Enum.EasingStyle.Linear),
+				{
+					Position = UDim2.fromOffset(
+						x + math.random(-16, 16),
+						h + 6
+					),
+					Rotation = f.Rotation + 260,
+					BackgroundTransparency = 0.85,
+				}
+			)
+			tw:Play()
+			tw.Completed:Wait()
+		end
+	end)
+end
+
+for _ = 1, 16 do
+	makeFlake()
+end
+
+task.spawn(function()
+	while main.Parent do
+		local tw = TweenService:Create(
+			stroke,
+			TweenInfo.new(1.8, Enum.EasingStyle.Sine),
+			{ Transparency = 0.18, Color = VIOLET }
+		)
+		tw:Play()
+		tw.Completed:Wait()
+		local tw2 = TweenService:Create(
+			stroke,
+			TweenInfo.new(1.8, Enum.EasingStyle.Sine),
+			{ Transparency = 0.6, Color = CYAN }
+		)
+		tw2:Play()
+		tw2.Completed:Wait()
+	end
+end)
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 44)
+header.BackgroundColor3 = Color3.fromRGB(22, 28, 42)
+header.BorderSizePixel = 0
+header.ClipsDescendants = true
+header.Parent = main
+round(header, 14)
+
+local hGrad = Instance.new("UIGradient")
+hGrad.Rotation = 90
+hGrad.Color = ColorSequence.new(
+	Color3.fromRGB(30, 38, 56),
+	Color3.fromRGB(18, 22, 32)
+)
+hGrad.Parent = header
+
+local wrap = Instance.new("Frame")
+wrap.Size = UDim2.fromOffset(18, 18)
+wrap.Position = UDim2.fromOffset(9, 9)
+wrap.BackgroundTransparency = 1
+wrap.Parent = header
+
+local glow = Instance.new("Frame")
+glow.Size = UDim2.fromOffset(32, 32)
+glow.Position = UDim2.new(0.5, -16, 0.5, -16)
+glow.BackgroundColor3 = CYAN
+glow.BackgroundTransparency = 0.9
+glow.BorderSizePixel = 0
+glow.ZIndex = 1
+glow.Parent = wrap
+round(glow, 99)
+
+local flake = Instance.new("Frame")
+flake.Size = UDim2.fromOffset(18, 18)
+flake.BackgroundTransparency = 1
+flake.ZIndex = 2
+flake.Parent = wrap
+
+local spokes = {}
+local function spoke(rot)
+	local b = Instance.new("Frame")
+	b.Size = UDim2.fromOffset(17, 1.5)
+	b.Position = UDim2.new(0.5, -8.5, 0.5, -0.75)
+	b.Rotation = rot
+	b.BackgroundColor3 = SNOW
+	b.BorderSizePixel = 0
+	b.ZIndex = 2
+	b.Parent = flake
+	local s = Instance.new("UIStroke")
+	s.Color = CYAN
+	s.Thickness = 1.4
+	s.Transparency = 0.45
+	s.Parent = b
+	table.insert(spokes, b)
+end
+spoke(0)
+spoke(60)
+spoke(120)
+
+local core = Instance.new("Frame")
+core.Size = UDim2.fromOffset(4, 4)
+core.Position = UDim2.new(0.5, -2, 0.5, -2)
+core.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+core.BorderSizePixel = 0
+core.ZIndex = 3
+core.Parent = flake
+round(core, 99)
+
+task.spawn(function()
+	while flake.Parent do
+		local tw = TweenService:Create(
+			flake,
+			TweenInfo.new(12, Enum.EasingStyle.Linear),
+			{ Rotation = 360 }
+		)
+		tw:Play()
+		tw.Completed:Wait()
+		flake.Rotation = 0
+	end
+end)
+
+task.spawn(function()
+	while glow.Parent do
+		local tw = TweenService:Create(
+			glow,
+			TweenInfo.new(1.5, Enum.EasingStyle.Sine),
+			{ BackgroundTransparency = 0.7, Size = UDim2.fromOffset(38, 38) }
+		)
+		tw:Play()
+		tw.Completed:Wait()
+		local tw2 = TweenService:Create(
+			glow,
+			TweenInfo.new(1.5, Enum.EasingStyle.Sine),
+			{ BackgroundTransparency = 0.92, Size = UDim2.fromOffset(32, 32) }
+		)
+		tw2:Play()
+		tw2.Completed:Wait()
+	end
+end)
+
+task.spawn(function()
+	local delay = { 0, 0.4, 0.8 }
+	while flake.Parent do
+		for i, b in ipairs(spokes) do
+			task.delay(delay[i], function()
+				if not b.Parent then
+					return
+				end
+				TweenService:Create(
+					b,
+					TweenInfo.new(0.9, Enum.EasingStyle.Sine),
+					{ BackgroundTransparency = 0.55 }
+				):Play()
+				task.delay(0.9, function()
+					if b.Parent then
+						TweenService:Create(
+							b,
+							TweenInfo.new(0.9, Enum.EasingStyle.Sine),
+							{ BackgroundTransparency = 0 }
+						):Play()
+					end
+				end)
+			end)
+		end
+		task.wait(2.8)
+	end
+end)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -80, 0, 16)
+title.Position = UDim2.fromOffset(32, 7)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 12
+title.TextColor3 = Color3.fromRGB(255, 255, 255)
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Text = "Script By Isaias"
+title.ZIndex = 3
+title.Parent = header
+
+local tGrad = Instance.new("UIGradient")
+tGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, CYAN),
+	ColorSequenceKeypoint.new(0.55, Color3.fromRGB(235, 248, 255)),
+	ColorSequenceKeypoint.new(1, VIOLET),
+})
+tGrad.Parent = title
+
+local sub = Instance.new("TextLabel")
+sub.Size = UDim2.new(1, -80, 0, 12)
+sub.Position = UDim2.fromOffset(32, 23)
+sub.BackgroundTransparency = 1
+sub.Font = Enum.Font.Code
+sub.TextSize = 9
+sub.TextColor3 = VIOLET
+sub.TextXAlignment = Enum.TextXAlignment.Left
+sub.Text = "navidad"
+sub.ZIndex = 3
+sub.Parent = header
+
+local subLine = Instance.new("Frame")
+subLine.Size = UDim2.new(1, -22, 0, 1)
+subLine.Position = UDim2.new(0, 11, 0, 37)
+subLine.BackgroundColor3 = CYAN
+subLine.BackgroundTransparency = 0.6
+subLine.BorderSizePixel = 0
+subLine.ZIndex = 3
+subLine.Parent = header
+
+local slGrad = Instance.new("UIGradient")
+slGrad.Color = ColorSequence.new(
+	Color3.fromRGB(0, 224, 255),
+	Color3.fromRGB(0, 224, 255),
+	Color3.fromRGB(150, 96, 255)
+)
+slGrad.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0),
+	NumberSequenceKeypoint.new(0.6, 0.4),
+	NumberSequenceKeypoint.new(1, 1),
+})
+slGrad.Parent = subLine
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.fromOffset(16, 16)
+minBtn.Position = UDim2.new(1, -22, 0, 8)
+minBtn.BackgroundColor3 = Color3.fromRGB(30, 36, 46)
+minBtn.TextColor3 = CYAN
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 11
+minBtn.Text = "-"
+minBtn.ZIndex = 4
+minBtn.Parent = header
+round(minBtn, 5)
+
+local mStroke = Instance.new("UIStroke")
+mStroke.Color = CYAN
+mStroke.Thickness = 1
+mStroke.Transparency = 0.7
+mStroke.Parent = minBtn
+
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, -16, 1, -80)
+body.Position = UDim2.fromOffset(8, 50)
+body.BackgroundTransparency = 1
+body.Parent = main
+
+local list = Instance.new("UIListLayout")
+list.Padding = UDim.new(0, 4)
+list.Parent = body
+
+local function section(txt)
+	local l = Instance.new("TextLabel")
+	l.Size = UDim2.new(1, 0, 0, 12)
+	l.BackgroundTransparency = 1
+	l.Font = Enum.Font.GothamBold
+	l.TextSize = 8
+	l.TextColor3 = VIOLET
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.Text = "  " .. txt
+	l.Parent = body
+
+	local line = Instance.new("Frame")
+	line.Size = UDim2.new(1, -78, 0, 1)
+	line.Position = UDim2.fromOffset(62, 6)
+	line.BackgroundColor3 = VIOLET
+	line.BackgroundTransparency = 0.5
+	line.BorderSizePixel = 0
+	line.Parent = l
+
+	local g = Instance.new("UIGradient")
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.2),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	g.Parent = line
+
+	return l
+end
+
+local function makeToggle(txt, onChange)
+	local r = Instance.new("Frame")
+	r.Size = UDim2.new(1, 0, 0, 26)
+	r.BackgroundColor3 = ROW_BG
+	r.BackgroundTransparency = 0.15
+	r.Parent = body
+	round(r, 8)
+
+	local rStroke = Instance.new("UIStroke")
+	rStroke.Color = Color3.fromRGB(60, 72, 96)
+	rStroke.Thickness = 1
+	rStroke.Transparency = 0.6
+	rStroke.Parent = r
+
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.fromOffset(2, 12)
+	bar.Position = UDim2.fromOffset(6, 7)
+	bar.BackgroundColor3 = VIOLET
+	bar.BackgroundTransparency = 0.25
+	bar.BorderSizePixel = 0
+	bar.Parent = r
+	round(bar, 99)
+
+	local l = Instance.new("TextLabel")
+	l.Size = UDim2.new(1, -52, 1, 0)
+	l.Position = UDim2.fromOffset(14, 0)
+	l.BackgroundTransparency = 1
+	l.Font = Enum.Font.Gotham
+	l.TextSize = 10
+	l.TextColor3 = Color3.fromRGB(214, 220, 230)
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.Text = txt
+	l.Parent = r
+
+	local sw = Instance.new("Frame")
+	sw.Size = UDim2.fromOffset(32, 17)
+	sw.Position = UDim2.new(1, -42, 0.5, -8)
+	sw.BackgroundColor3 = OFF_BG
+	sw.BorderSizePixel = 0
+	sw.Parent = r
+	round(sw, 99)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(13, 13)
+	knob.Position = UDim2.fromOffset(2, 2)
+	knob.BackgroundColor3 = Color3.fromRGB(205, 210, 220)
+	knob.BorderSizePixel = 0
+	knob.Parent = sw
+	round(knob, 99)
+
+	local hit = Instance.new("TextButton")
+	hit.Size = UDim2.new(1, 0, 1, 0)
+	hit.BackgroundTransparency = 1
+	hit.Text = ""
+	hit.Parent = r
+
+	hit.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			TweenService:Create(
+				r,
+				TweenInfo.new(0.15),
+				{ BackgroundTransparency = 0.02 }
+			):Play()
+		end
+	end)
+	hit.InputEnded:Connect(function()
+		TweenService:Create(
+			r,
+			TweenInfo.new(0.25),
+			{ BackgroundTransparency = 0.15 }
+		):Play()
+	end)
+
+	local on = false
+	hit.MouseButton1Click:Connect(function()
+		on = not on
+		TweenService:Create(
+			sw,
+			TweenInfo.new(0.18, Enum.EasingStyle.Quad),
+			{ BackgroundColor3 = on and GREEN or OFF_BG }
+		):Play()
+		TweenService:Create(
+			knob,
+			TweenInfo.new(0.18, Enum.EasingStyle.Quad),
+			{
+				Position = on and UDim2.new(1, -15, 0, 2)
+					or UDim2.fromOffset(2, 2),
+				BackgroundColor3 = on and Color3.fromRGB(225, 255, 240)
+					or Color3.fromRGB(205, 210, 220),
+			}
+		):Play()
+		TweenService:Create(
+			bar,
+			TweenInfo.new(0.18),
+			{
+				BackgroundColor3 = on and CYAN or VIOLET,
+				BackgroundTransparency = on and 0 or 0.25,
+			}
+		):Play()
+		TweenService:Create(
+			rStroke,
+			TweenInfo.new(0.2),
+			{
+				Color = on and CYAN or Color3.fromRGB(60, 72, 96),
+				Transparency = on and 0.45 or 0.6,
+			}
+		):Play()
+		if onChange then
+			onChange(on)
+		end
+	end)
+end
+
+section("AJUSTES")
+makeToggle("SHOOT MURDER", function(on)
+	shootMode = on
+	if shootButton then
+		shootButton.Visible = on
+	end
+end)
+makeToggle("ESP ROLES", function(on)
+	espOn = on
+	if not on then
+		clearAll()
+	end
+end)
+
+local footLine = Instance.new("Frame")
+footLine.Size = UDim2.new(1, -16, 0, 1)
+footLine.Position = UDim2.new(0, 8, 1, -28)
+footLine.BackgroundColor3 = CYAN
+footLine.BackgroundTransparency = 0.7
+footLine.BorderSizePixel = 0
+footLine.Parent = main
+
+local flGrad = Instance.new("UIGradient")
+flGrad.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 1),
+	NumberSequenceKeypoint.new(0.5, 0),
+	NumberSequenceKeypoint.new(1, 1),
+})
+flGrad.Parent = footLine
+
+local foot = Instance.new("TextLabel")
+foot.Size = UDim2.new(1, -16, 0, 20)
+foot.Position = UDim2.new(0, 8, 1, -25)
+foot.BackgroundTransparency = 1
+foot.Font = Enum.Font.Code
+foot.TextSize = 8
+foot.TextColor3 = Color3.fromRGB(108, 126, 150)
+foot.TextXAlignment = Enum.TextXAlignment.Left
+foot.Text = "rojo murder - azul sheriff\nverde innocent - amarillo hero"
+foot.Parent = main
+
+---------------------------------------------------------------
+-- Boton flotante
+---------------------------------------------------------------
+local shootGui = Instance.new("ScreenGui")
+shootGui.Name = "HUDBtn"
+shootGui.IgnoreGuiInset = true
+shootGui.DisplayOrder = 900
+attach(shootGui)
+
+shootButton = Instance.new("TextButton")
+shootButton.Size = UDim2.fromOffset(76, 76)
+shootButton.Position = UDim2.new(1, -96, 1, -116)
+shootButton.BackgroundColor3 = Color3.fromRGB(178, 52, 52)
+shootButton.TextColor3 = Color3.fromRGB(255, 245, 245)
+shootButton.Font = Enum.Font.GothamBold
+shootButton.TextSize = 12
+shootButton.Text = "SHOOT"
+shootButton.Visible = false
+shootButton.Parent = shootGui
+round(shootButton, 99)
+
+local sGrad = Instance.new("UIGradient")
+sGrad.Rotation = 90
+sGrad.Color = ColorSequence.new(
+	Color3.fromRGB(205, 70, 70),
+	Color3.fromRGB(140, 34, 34)
+)
+sGrad.Parent = shootButton
+
+local bStroke = Instance.new("UIStroke")
+bStroke.Color = Color3.fromRGB(255, 140, 140)
+bStroke.Thickness = 1.5
+bStroke.Transparency = 0.35
+bStroke.Parent = shootButton
+
+task.spawn(function()
+	while shootButton.Parent do
+		TweenService:Create(
+			bStroke,
+			TweenInfo.new(1.2, Enum.EasingStyle.Sine),
+			{ Transparency = 0.05 }
+		):Play()
+		task.wait(1.2)
+		TweenService:Create(
+			bStroke,
+			TweenInfo.new(1.2, Enum.EasingStyle.Sine),
+			{ Transparency = 0.55 }
+		):Play()
+		task.wait(1.2)
+	end
+end)
+
+local drag, dragStart, basePos, moved
+shootButton.InputBegan:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1
+		and input.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	drag = true
+	moved = 0
+	dragStart = input.Position
+	basePos = shootButton.Position
+	input.Changed:Connect(function()
+		if input.UserInputState == Enum.UserInputState.End then
+			drag = false
+			if moved < 10 then
+				shoot()
+			end
+			return
+		end
+		if drag then
+			local d = input.Position - dragStart
+			moved = math.max(moved, math.abs(d.X) + math.abs(d.Y))
+			shootButton.Position = UDim2.new(
+				basePos.X.Scale, basePos.X.Offset + d.X,
+				basePos.Y.Scale, basePos.Y.Offset + d.Y
+			)
+		end
+	end)
+end)
+
+---------------------------------------------------------------
+-- Arrastre y minimizar
+---------------------------------------------------------------
+local pDrag, pStart, pBase
+header.InputBegan:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1
+		and input.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	pDrag = true
+	pStart = input.Position
+	pBase = main.Position
+	input.Changed:Connect(function()
+		if input.UserInputState == Enum.UserInputState.End then
+			pDrag = false
+			return
+		end
+		if pDrag then
+			local d = input.Position - pStart
+			main.Position = UDim2.new(
+				pBase.X.Scale, pBase.X.Offset + d.X,
+				pBase.Y.Scale, pBase.Y.Offset + d.Y
+			)
+		end
+	end)
+end)
+
+local mini = false
+minBtn.MouseButton1Click:Connect(function()
+	mini = not mini
+	body.Visible = not mini
+	foot.Visible = not mini
+	footLine.Visible = not mini
+	main.Size = mini and UDim2.fromOffset(200, 44)
+		or UDim2.fromOffset(200, 176)
+	minBtn.Text = mini and "+" or "-"
+end)
+
+print("Script By Isaias - navidad listo")
