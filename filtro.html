@@ -1,0 +1,413 @@
+--[[
+	CHAT LIBRE — script único
+	Ubicación: ServerScriptService > Script
+	Sin filtro: el texto se muestra crudo a todos los jugadores.
+	Se genera solo: interfaz, burbujas sobre la cabeza y registro global.
+--]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local TextService = game:GetService("TextService")
+
+local MAX = 200          -- caracteres por mensaje
+local ESPERA = 1.2       -- segundos entre mensajes
+local DURACION = 9       -- segundos que dura la burbuja
+local MAX_FEED = 8       -- mensajes en el registro
+
+local ACENTO = Color3.fromRGB(99, 102, 241)
+local PALETA = {
+	Color3.fromRGB(255, 138, 128), Color3.fromRGB(130, 200, 255),
+	Color3.fromRGB(180, 240, 160), Color3.fromRGB(255, 210, 120),
+	Color3.fromRGB(230, 170, 255), Color3.fromRGB(140, 240, 225),
+	Color3.fromRGB(255, 170, 200), Color3.fromRGB(200, 200, 255),
+}
+
+local cooldown = {}
+
+local evento = Instance.new("RemoteEvent")
+evento.Name = "ChatLibreEvento"
+evento.Parent = ReplicatedStorage
+
+--------------------------------------------------------------------
+-- Utilidades
+--------------------------------------------------------------------
+
+local function esquina(obj, radio)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radio)
+	c.Parent = obj
+end
+
+local function relleno(obj, t, b, l, r)
+	local p = Instance.new("UIPadding")
+	p.PaddingTop = UDim.new(0, t)
+	p.PaddingBottom = UDim.new(0, b)
+	p.PaddingLeft = UDim.new(0, l)
+	p.PaddingRight = UDim.new(0, r)
+	p.Parent = obj
+end
+
+local function escapar(s)
+	return (s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+end
+
+local function limpiar(s)
+	s = s:gsub("\r", "")
+	s = s:gsub("\n%s*\n%s*\n+", "\n\n")
+	s = s:gsub("^%s+", ""):gsub("%s+$", "")
+	return s
+end
+
+local function colorDe(jugador)
+	return PALETA[(jugador.UserId % #PALETA) + 1]
+end
+
+--------------------------------------------------------------------
+-- Burbuja sobre la cabeza (la ven todos)
+--------------------------------------------------------------------
+
+local function mostrarBurbuja(autor, texto)
+	local cabeza = autor.Character and autor.Character:FindFirstChild("Head")
+	if not cabeza then return end
+
+	local previa = cabeza:FindFirstChild("BurbujaChat")
+	if previa then previa:Destroy() end
+
+	local ancho = 330
+	local medida = TextService:GetTextSize(texto, 15, Enum.Font.Gotham, Vector2.new(ancho - 26, 1000))
+	local alto = math.clamp(medida.Y + 46, 58, 240)
+
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "BurbujaChat"
+	bb.Size = UDim2.fromOffset(ancho, alto)
+	bb.StudsOffsetWorldSpace = Vector3.new(0, 3.4, 0)
+	bb.AlwaysOnTop = true
+	bb.MaxDistance = 260
+	bb.Adornee = cabeza
+	bb.Parent = cabeza
+
+	local fondo = Instance.new("Frame")
+	fondo.Size = UDim2.fromScale(1, 1)
+	fondo.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+	fondo.BackgroundTransparency = 0.1
+	fondo.BorderSizePixel = 0
+	fondo.Parent = bb
+	esquina(fondo, 12)
+	relleno(fondo, 9, 9, 12, 12)
+
+	local borde = Instance.new("UIStroke")
+	borde.Color = colorDe(autor)
+	borde.Thickness = 1.6
+	borde.Transparency = 0.35
+	borde.Parent = fondo
+
+	local nombre = Instance.new("TextLabel")
+	nombre.Size = UDim2.new(1, 0, 0, 16)
+	nombre.BackgroundTransparency = 1
+	nombre.Font = Enum.Font.GothamBold
+	nombre.TextSize = 13
+	nombre.TextColor3 = colorDe(autor)
+	nombre.TextXAlignment = Enum.TextXAlignment.Left
+	nombre.Text = autor.DisplayName
+	nombre.Parent = fondo
+
+	local etiqueta = Instance.new("TextLabel")
+	etiqueta.Size = UDim2.new(1, 0, 1, -20)
+	etiqueta.Position = UDim2.fromOffset(0, 20)
+	etiqueta.BackgroundTransparency = 1
+	etiqueta.Font = Enum.Font.GothamMedium
+	etiqueta.TextSize = 15
+	etiqueta.TextColor3 = Color3.fromRGB(245, 245, 250)
+	etiqueta.TextWrapped = true
+	etiqueta.TextXAlignment = Enum.TextXAlignment.Left
+	etiqueta.TextYAlignment = Enum.TextYAlignment.Top
+	etiqueta.RichText = true
+	etiqueta.Text = escapar(texto)
+	etiqueta.Parent = fondo
+
+	task.delay(DURACION, function()
+		if not bb.Parent then return end
+		TweenService:Create(fondo, TweenInfo.new(0.6), { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(borde, TweenInfo.new(0.6), { Transparency = 1 }):Play()
+		for _, obj in ipairs(fondo:GetDescendants()) do
+			if obj:IsA("TextLabel") then
+				TweenService:Create(obj, TweenInfo.new(0.6), { TextTransparency = 1 }):Play()
+			end
+		end
+		task.wait(0.7)
+		bb:Destroy()
+	end)
+end
+
+--------------------------------------------------------------------
+-- Registro global (panel inferior izquierdo)
+--------------------------------------------------------------------
+
+local function agregarAlFeed(destino, autor, texto)
+	local gui = destino:FindFirstChild("PlayerGui")
+	local registro = gui and gui:FindFirstChild("ChatLibre") and gui.ChatLibre:FindFirstChild("Registro")
+	if not registro then return end
+
+	local entrada = Instance.new("TextLabel")
+	entrada.Size = UDim2.new(1, 0, 0, 0)
+	entrada.AutomaticSize = Enum.AutomaticSize.Y
+	entrada.BackgroundTransparency = 1
+	entrada.Font = Enum.Font.Gotham
+	entrada.TextSize = 13
+	entrada.TextWrapped = true
+	entrada.TextXAlignment = Enum.TextXAlignment.Left
+	entrada.RichText = true
+	entrada.LayoutOrder = -math.floor(os.clock() * 1000)
+	entrada.Text = string.format(
+		'<font color="#%s"><b>%s:</b></font> %s',
+		colorDe(autor):ToHex(), escapar(autor.DisplayName), escapar(texto)
+	)
+	entrada.Parent = registro
+
+	local cuantas = 0
+	local masVieja, ordenMayor = nil, -math.huge
+	for _, hijo in ipairs(registro:GetChildren()) do
+		if hijo:IsA("TextLabel") then
+			cuantas += 1
+			if hijo.LayoutOrder > ordenMayor then
+				ordenMayor = hijo.LayoutOrder
+				masVieja = hijo
+			end
+		end
+	end
+	while cuantas > MAX_FEED and masVieja do
+		masVieja:Destroy()
+		cuantas -= 1
+		masVieja, ordenMayor = nil, -math.huge
+		for _, hijo in ipairs(registro:GetChildren()) do
+			if hijo:IsA("TextLabel") and hijo.LayoutOrder > ordenMayor then
+				ordenMayor = hijo.LayoutOrder
+				masVieja = hijo
+			end
+		end
+	end
+
+	task.delay(22, function()
+		if not entrada.Parent then return end
+		TweenService:Create(entrada, TweenInfo.new(1), { TextTransparency = 1 }):Play()
+		task.wait(1.1)
+		entrada:Destroy()
+	end)
+end
+
+--------------------------------------------------------------------
+-- Interfaz de escritura
+--------------------------------------------------------------------
+
+local function crearInterfaz(jugador)
+	local playerGui = jugador:WaitForChild("PlayerGui")
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "ChatLibre"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 60
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = playerGui
+
+	-- Registro
+	local registro = Instance.new("ScrollingFrame")
+	registro.Name = "Registro"
+	registro.Size = UDim2.fromOffset(320, 220)
+	registro.Position = UDim2.new(0, 16, 1, -250)
+	registro.BackgroundTransparency = 1
+	registro.BorderSizePixel = 0
+	registro.ScrollBarThickness = 3
+	registro.ScrollBarImageColor3 = ACENTO
+	registro.CanvasSize = UDim2.new()
+	registro.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	registro.Parent = gui
+	local lista = Instance.new("UIListLayout")
+	lista.Padding = UDim.new(0, 6)
+	lista.SortOrder = Enum.SortOrder.LayoutOrder
+	lista.Parent = registro
+
+	-- Botón abrir
+	local abrir = Instance.new("TextButton")
+	abrir.Name = "BotonAbrir"
+	abrir.Size = UDim2.fromOffset(48, 48)
+	abrir.Position = UDim2.new(0.5, 200, 1, -118)
+	abrir.AnchorPoint = Vector2.new(0.5, 0.5)
+	abrir.BackgroundColor3 = ACENTO
+	abrir.BorderSizePixel = 0
+	abrir.Font = Enum.Font.GothamBold
+	abrir.TextSize = 13
+	abrir.TextColor3 = Color3.fromRGB(255, 255, 255)
+	abrir.Text = "TXT"
+	abrir.AutoButtonColor = true
+	abrir.Parent = gui
+	esquina(abrir, 24)
+	local brillo = Instance.new("UIStroke")
+	brillo.Color = Color3.fromRGB(255, 255, 255)
+	brillo.Transparency = 0.6
+	brillo.Parent = abrir
+
+	-- Panel
+	local marco = Instance.new("Frame")
+	marco.Name = "Marco"
+	marco.Size = UDim2.fromOffset(390, 108)
+	marco.Position = UDim2.new(0.5, 0, 1, -178)
+	marco.AnchorPoint = Vector2.new(0.5, 0.5)
+	marco.BackgroundColor3 = Color3.fromRGB(20, 20, 27)
+	marco.BorderSizePixel = 0
+	marco.Visible = false
+	marco.Parent = gui
+	esquina(marco, 14)
+	local bordeMarco = Instance.new("UIStroke")
+	bordeMarco.Color = ACENTO
+	bordeMarco.Thickness = 1.4
+	bordeMarco.Transparency = 0.4
+	bordeMarco.Parent = marco
+
+	local caja = Instance.new("TextBox")
+	caja.Name = "Caja"
+	caja.Size = UDim2.new(1, -24, 0, 64)
+	caja.Position = UDim2.fromOffset(12, 12)
+	caja.BackgroundColor3 = Color3.fromRGB(38, 38, 48)
+	caja.BorderSizePixel = 0
+	caja.Font = Enum.Font.Gotham
+	caja.TextSize = 15
+	caja.TextColor3 = Color3.fromRGB(245, 245, 250)
+	caja.PlaceholderText = "Escribe lo que quieras, sin filtro..."
+	caja.PlaceholderColor3 = Color3.fromRGB(118, 118, 135)
+	caja.TextXAlignment = Enum.TextXAlignment.Left
+	caja.TextYAlignment = Enum.TextYAlignment.Top
+	caja.TextWrapped = true
+	caja.MultiLine = true
+	caja.ClearTextOnFocus = false
+	caja.Text = ""
+	caja.Parent = marco
+	esquina(caja, 9)
+	relleno(caja, 7, 7, 9, 9)
+
+	local contador = Instance.new("TextLabel")
+	contador.Name = "Contador"
+	contador.Size = UDim2.fromOffset(90, 16)
+	contador.Position = UDim2.fromOffset(13, 82)
+	contador.BackgroundTransparency = 1
+	contador.Font = Enum.Font.Gotham
+	contador.TextSize = 12
+	contador.TextColor3 = Color3.fromRGB(120, 120, 138)
+	contador.TextXAlignment = Enum.TextXAlignment.Left
+	contador.Text = "0/" .. MAX
+	contador.Parent = marco
+
+	local enviar = Instance.new("TextButton")
+	enviar.Name = "Enviar"
+	enviar.Size = UDim2.fromOffset(110, 30)
+	enviar.Position = UDim2.new(1, -122, 0, 76)
+	enviar.BackgroundColor3 = ACENTO
+	enviar.BorderSizePixel = 0
+	enviar.Font = Enum.Font.GothamBold
+	enviar.TextSize = 13
+	enviar.TextColor3 = Color3.fromRGB(255, 255, 255)
+	enviar.Text = "ENVIAR"
+	enviar.Parent = marco
+	esquina(enviar, 8)
+
+	-- Controlador del lado del cliente (se genera solo)
+	local control = Instance.new("LocalScript")
+	control.Name = "ControlChatLibre"
+	control.Source = [==[
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local jugador = Players.LocalPlayer
+local playerGui = jugador:WaitForChild("PlayerGui")
+local gui = playerGui:WaitForChild("ChatLibre")
+local marco = gui:WaitForChild("Marco")
+local abrir = gui:WaitForChild("BotonAbrir")
+local caja = marco:WaitForChild("Caja")
+local enviar = marco:WaitForChild("Enviar")
+local contador = marco:WaitForChild("Contador")
+local evento = ReplicatedStorage:WaitForChild("ChatLibreEvento")
+
+local MAX = 200
+local abierto = false
+
+local function refrescar()
+	contador.Text = caja.Text:len() .. "/" .. MAX
+	contador.TextColor3 = caja.Text:len() > MAX and Color3.fromRGB(255, 120, 120)
+		or Color3.fromRGB(120, 120, 138)
+end
+
+caja:GetPropertyChangedSignal("Text"):Connect(refrescar)
+
+local function mandar()
+	local texto = caja.Text
+	if texto:gsub("%s", "") == "" then return end
+	evento:FireServer(texto)
+	caja.Text = ""
+	task.delay(0, function()
+		if caja.Text:match("^%s*$") then caja.Text = "" end
+	end)
+end
+
+caja.FocusLost:Connect(function(enter)
+	if enter then mandar() end
+end)
+
+enviar.MouseButton1Click:Connect(mandar)
+
+UserInputService.InputBegan:Connect(function(input, procesado)
+	if not procesado then return end
+	if input.KeyCode == Enum.KeyCode.Return and UserInputService:GetFocusedTextBox() == caja then
+		mandar()
+	end
+end)
+
+abrir.MouseButton1Click:Connect(function()
+	abierto = not abierto
+	if abierto then
+		marco.Visible = true
+		marco.Size = UDim2.fromOffset(390, 60)
+		marco:TweenSize(UDim2.fromOffset(390, 108), Enum.EasingDirection.Out, Enum.EasingStyle.Quint, 0.22, true)
+		task.delay(0.1, function() caja:CaptureFocus() end)
+	else
+		caja:ReleaseFocus()
+		marco:TweenSize(UDim2.fromOffset(390, 60), Enum.EasingDirection.Out, Enum.EasingStyle.Quint, 0.18, true, function()
+			if not abierto then marco.Visible = false end
+		end)
+	end
+end)
+]==]
+	control.Parent = jugador:WaitForChild("PlayerScripts")
+end
+
+--------------------------------------------------------------------
+-- Envío
+--------------------------------------------------------------------
+
+evento.OnServerEvent:Connect(function(jugador, texto)
+	if type(texto) ~= "string" then return end
+
+	local ahora = os.clock()
+	if (cooldown[jugador] or 0) + ESPERA > ahora then return end
+
+	texto = limpiar(texto)
+	if texto == "" then return end
+	texto = texto:sub(1, MAX)
+
+	cooldown[jugador] = ahora
+
+	mostrarBurbuja(jugador, texto)
+	for _, otro in ipairs(Players:GetPlayers()) do
+		agregarAlFeed(otro, jugador, texto)
+	end
+end)
+
+Players.PlayerAdded:Connect(crearInterfaz)
+for _, jugador in ipairs(Players:GetPlayers()) do
+	task.spawn(crearInterfaz, jugador)
+end
+
+Players.PlayerRemoving:Connect(function(jugador)
+	cooldown[jugador] = nil
+end)
